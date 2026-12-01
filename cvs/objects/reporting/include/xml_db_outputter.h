@@ -55,6 +55,10 @@
 #include <boost/iostreams/concepts.hpp>
 #endif
 
+#if( __HAVE_PARQUETDB__ )
+#include "reporting/include/xml_db_parquet_sink.h"
+#endif
+
 /*!
 * \ingroup Objects
 * \brief A visitor which writes model results to an XML database.
@@ -229,6 +233,12 @@ private:
     
     //! Subsector nesting depth output to help querying
     int mSubsectorDepth;
+
+#if( __HAVE_PARQUETDB__ )
+    //! The Parquet store writer when parquetdb-location is written; mBuffer
+    //! holds a copy of it that shares its state.
+    std::unique_ptr<XMLDBParquetSink> mParquetSink;
+#endif
 
 #if( __HAVE_JAVA__ )
     /*!

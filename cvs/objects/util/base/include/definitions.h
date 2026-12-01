@@ -64,6 +64,13 @@
 #define __HAVE_JAVA__ 1
 #endif
 
+//! A flag which turns on or off the compilation of the native Parquet output
+//! (XMLDBParquetSink). It needs the Arrow C++ and Parquet libraries, so it is
+//! off unless the build turns it on.
+#ifndef __HAVE_PARQUETDB__
+#define __HAVE_PARQUETDB__ 0
+#endif
+
 //! A flag which turns on or off the compilation of the hector climate model code.
 #ifndef USE_HECTOR
 #define USE_HECTOR 1

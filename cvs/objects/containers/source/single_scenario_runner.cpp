@@ -235,7 +235,12 @@ void SingleScenarioRunner::printOutput( Timer& aTimer ) const {
         Timer &writeTimer = TimerRegistry::getInstance().getTimer(TimerRegistry::WRITE_DATA);
         writeTimer.start();
 
-        if (Configuration::getInstance()->shouldWriteFile("xmldb-location")) {
+        // The outputter writes the BaseX database, the Parquet store or both.
+        bool writeOutput = Configuration::getInstance()->shouldWriteFile("xmldb-location");
+#if( __HAVE_PARQUETDB__ )
+        writeOutput = writeOutput || Configuration::getInstance()->shouldWriteFile("parquetdb-location", false);
+#endif
+        if (writeOutput) {
             mainLog.setLevel(ILogger::NOTICE);
             mainLog << "Starting output to XML Database." << endl;
             // Print the XML file for the XML database.
