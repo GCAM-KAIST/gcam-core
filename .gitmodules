@@ -8,3 +8,6 @@
 [submodule "util/testing-framework"]
 	path = util/testing-framework
 	url = https://stash.pnnl.gov/scm/jgcri/gcam-testing-framework.git
+[submodule "output/parquetinterface/gcam-parquet-interface"]
+	path = output/parquetinterface/gcam-parquet-interface
+	url = https://github.com/GCAM-KAIST/gcamparquetMI.git
