@@ -587,16 +587,16 @@ bool XMLDBOutputter::appendData( const string& aData, const string& aLocation ) 
 
 void XMLDBOutputter::startVisitScenario( const Scenario* aScenario, const int aPeriod ){
     // write heading for XML input file
-    mBuffer << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" << endl;
+    mBuffer << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" << '\n';
     mBuffer << "<" << aScenario->getXMLNameStatic() << " name=\""
             << aScenario->getName() << "\" date=\""
-            << util::XMLCreateDate( gGlobalTime ) << "\">" << endl;
+            << util::XMLCreateDate( gGlobalTime ) << "\">" << '\n';
     mTabs->increaseIndent();
 
     // Write model version information
     mTabs->writeTabs( mBuffer );
     mBuffer << "<model-version>ver_" << __ObjECTS_VER__ << "_r" << __REVISION_NUMBER__
-        << "</model-version>" << endl;
+        << "</model-version>" << '\n';
     
     // put the model years in the output as well which may be useful metadata
     XMLWriteOpeningTag("modeltime", mBuffer, mTabs.get());
@@ -1757,7 +1757,7 @@ void XMLDBOutputter::startVisitAgeCohort( const AgeCohort* aAgeCohort, const int
     Tabs* tabs = mTabs.get();
     tabs->writeTabs( mBuffer );
     mBuffer << "<" << AgeCohort::getXMLNameStatic() << " ageGroup=\"" << aAgeCohort->getAgeGroup()
-        << "\">" << endl;
+        << "\">" << '\n';
     tabs->increaseIndent();
 }
 
@@ -1799,7 +1799,7 @@ void XMLDBOutputter::startVisitLandLeaf( const LandLeaf* aLandLeaf,
     for( MapIterator entry = decomposedNames.begin(); entry != decomposedNames.end(); ++entry ){
         mBuffer << " " << entry->first <<"=\"" << entry->second << "\"";
     }
-    mBuffer << ">" << std::endl;
+    mBuffer << ">" << '\n';
     mTabs->increaseIndent();
 
     // Loop over the periods to output LandLeaf information.

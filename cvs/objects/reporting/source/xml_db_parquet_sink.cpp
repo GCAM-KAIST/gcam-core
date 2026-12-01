@@ -87,6 +87,16 @@
 #include <parquet/arrow/writer.h>
 #include <parquet/properties.h>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace fs = std::filesystem;
 
 namespace {
@@ -1786,6 +1796,75 @@ private:
 };
 
 // ---------------------------------------------------------------------------
+// Memory for Arrow.
+// ---------------------------------------------------------------------------
+
+#ifdef _WIN32
+/*!
+ * \brief An Arrow memory pool on the Windows process heap.
+ * \details gcam.exe replaces malloc with TBB's scalable allocator (tbbmalloc_proxy).
+ *          Arrow's default pool allocates through malloc, and with the proxy in place
+ *          the Parquet step takes several times longer (2.3 min instead of 27.7 s for a
+ *          2100 run). HeapAlloc is not replaced by the proxy, so Arrow's buffers are
+ *          taken from the process heap directly, as plain malloc would.
+ */
+class HeapPool : public arrow::MemoryPool {
+public:
+    arrow::Status Allocate( int64_t aSize, int64_t aAlignment, uint8_t** aOut ) override {
+        // Room for the alignment and for the pointer HeapFree needs, stored just
+        // before the aligned block.
+        const size_t total = size_t( aSize > 0 ? aSize : 1 ) + size_t( aAlignment ) + sizeof( void* );
+        void* raw = HeapAlloc( GetProcessHeap(), 0, total );
+        if( !raw ) {
+            return arrow::Status::OutOfMemory( "HeapAlloc of ", aSize, " bytes failed" );
+        }
+        const uintptr_t aligned = ( reinterpret_cast<uintptr_t>( raw ) + sizeof( void* ) + uintptr_t( aAlignment ) - 1 )
+                                  & ~( uintptr_t( aAlignment ) - 1 );
+        reinterpret_cast<void**>( aligned )[ -1 ] = raw;
+        *aOut = reinterpret_cast<uint8_t*>( aligned );
+        mBytes += aSize;
+        mTotalBytes += aSize;
+        ++mAllocations;
+        return arrow::Status::OK();
+    }
+
+    arrow::Status Reallocate( int64_t aOldSize, int64_t aNewSize, int64_t aAlignment, uint8_t** aPtr ) override {
+        uint8_t* fresh = nullptr;
+        ARROW_RETURN_NOT_OK( Allocate( aNewSize, aAlignment, &fresh ) );
+        std::memcpy( fresh, *aPtr, size_t( std::min( aOldSize, aNewSize ) ) );
+        Free( *aPtr, aOldSize, aAlignment );
+        *aPtr = fresh;
+        return arrow::Status::OK();
+    }
+
+    void Free( uint8_t* aBuffer, int64_t aSize, int64_t ) override {
+        HeapFree( GetProcessHeap(), 0, reinterpret_cast<void**>( aBuffer )[ -1 ] );
+        mBytes -= aSize;
+    }
+
+    int64_t bytes_allocated() const override { return mBytes; }
+    int64_t total_bytes_allocated() const override { return mTotalBytes; }
+    int64_t num_allocations() const override { return mAllocations; }
+    std::string backend_name() const override { return "process heap"; }
+
+private:
+    std::atomic<int64_t> mBytes{ 0 };
+    std::atomic<int64_t> mTotalBytes{ 0 };
+    std::atomic<int64_t> mAllocations{ 0 };
+};
+#endif
+
+//! The memory pool for all of the writer's Arrow buffers.
+arrow::MemoryPool* heapPool() {
+#ifdef _WIN32
+    static HeapPool pool;
+    return &pool;
+#else
+    return arrow::default_memory_pool();
+#endif
+}
+
+// ---------------------------------------------------------------------------
 // Arrow schemas, batches and writer properties.
 // ---------------------------------------------------------------------------
 
@@ -1929,10 +2008,10 @@ private:
     const NameTable& mRegions;
     const int64_t mCapacity;
     int64_t mRows;
-    arrow::Int32Builder mParent, mId, mEnd, mD2, mD3, mD4, mD5;
-    arrow::Int16Builder mDepth, mYear, mVintage;
-    arrow::DoubleBuilder mValue;
-    arrow::StringBuilder mTag, mName, mType, mUnit, mOther, mOrder, mText, mRegion, mLevel3, mLevel4, mLevel5;
+    arrow::Int32Builder mParent{ heapPool() }, mId{ heapPool() }, mEnd{ heapPool() }, mD2{ heapPool() }, mD3{ heapPool() }, mD4{ heapPool() }, mD5{ heapPool() };
+    arrow::Int16Builder mDepth{ heapPool() }, mYear{ heapPool() }, mVintage{ heapPool() };
+    arrow::DoubleBuilder mValue{ heapPool() };
+    arrow::StringBuilder mTag{ heapPool() }, mName{ heapPool() }, mType{ heapPool() }, mUnit{ heapPool() }, mOther{ heapPool() }, mOrder{ heapPool() }, mText{ heapPool() }, mRegion{ heapPool() }, mLevel3{ heapPool() }, mLevel4{ heapPool() }, mLevel5{ heapPool() };
 };
 
 //! Builds lookup file record batches row by row.
@@ -1984,10 +2063,10 @@ private:
     const NameTable& mTags;
     const int64_t mCapacity;
     int64_t mRows;
-    arrow::Int32Builder mId, mParent;
-    arrow::Int16Builder mYear, mVintage;
-    arrow::DoubleBuilder mValue;
-    arrow::StringBuilder mTag, mType, mName, mUnit, mOther, mText;
+    arrow::Int32Builder mId{ heapPool() }, mParent{ heapPool() };
+    arrow::Int16Builder mYear{ heapPool() }, mVintage{ heapPool() };
+    arrow::DoubleBuilder mValue{ heapPool() };
+    arrow::StringBuilder mTag{ heapPool() }, mType{ heapPool() }, mName{ heapPool() }, mUnit{ heapPool() }, mOther{ heapPool() }, mText{ heapPool() };
 };
 
 /*!
@@ -1996,7 +2075,8 @@ private:
  */
 std::shared_ptr<parquet::WriterProperties> parquetProperties( const arrow::Schema& aSchema, int64_t aRowGroupRows ) {
     parquet::WriterProperties::Builder builder;
-    builder.compression( parquet::Compression::ZSTD )
+    builder.memory_pool( heapPool() )
+        ->compression( parquet::Compression::ZSTD )
         ->compression_level( PARQUET_ZSTD_LEVEL )
         ->max_row_group_length( aRowGroupRows )
         ->enable_statistics()
@@ -2339,7 +2419,7 @@ struct XMLDBParquetSink::Writer {
             {
                 std::vector<std::shared_ptr<arrow::io::ReadableFile> > files;
                 for( int s = 0; s < mSegments; ++s ) {
-                    files.push_back( unwrap( arrow::io::ReadableFile::Open( pathUtf8( partPath( s ) ) ), "open spill" ) );
+                    files.push_back( unwrap( arrow::io::ReadableFile::Open( pathUtf8( partPath( s ) ), heapPool() ), "open spill" ) );
                 }
                 // The two files are written at the same time; each also encodes its
                 // columns in parallel.
@@ -2717,7 +2797,7 @@ struct XMLDBParquetSink::Writer {
         std::shared_ptr<arrow::io::FileOutputStream> out = unwrap(
             arrow::io::FileOutputStream::Open( pathUtf8( aPath ) ), "open node file" );
         std::unique_ptr<parquet::arrow::FileWriter> writer = unwrap( parquet::arrow::FileWriter::Open(
-            *mNodeSchema, arrow::default_memory_pool(), out, parquetProperties( *mNodeSchema, NODE_ROW_GROUP_ROWS ),
+            *mNodeSchema, heapPool(), out, parquetProperties( *mNodeSchema, NODE_ROW_GROUP_ROWS ),
             arrowProperties() ), "node file writer" );
         NodeBatchBuilder batch( mNodeSchema, mTags, mRegions, NODE_ROW_GROUP_ROWS );
         const IdShift shift{ mInsertAt, mInsertCount, mBuilder.mWorldId };
@@ -2807,7 +2887,7 @@ struct XMLDBParquetSink::Writer {
         std::shared_ptr<arrow::io::FileOutputStream> out = unwrap(
             arrow::io::FileOutputStream::Open( pathUtf8( aPath ) ), "open lookup file" );
         std::unique_ptr<parquet::arrow::FileWriter> writer = unwrap( parquet::arrow::FileWriter::Open(
-            *mLookupSchema, arrow::default_memory_pool(), out, parquetProperties( *mLookupSchema, LOOKUP_ROW_GROUP_ROWS ),
+            *mLookupSchema, heapPool(), out, parquetProperties( *mLookupSchema, LOOKUP_ROW_GROUP_ROWS ),
             arrowProperties() ), "lookup file writer" );
         LookupBatchBuilder batch( mLookupSchema, mTags, LOOKUP_ROW_GROUP_ROWS );
         const IdShift shift{ mInsertAt, mInsertCount, mBuilder.mWorldId };
