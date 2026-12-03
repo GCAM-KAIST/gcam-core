@@ -533,6 +533,9 @@
     <ClCompile Include="..\..\reporting\source\xml_db_outputter.cpp">
       <Filter>Source Files\reporting</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\reporting\source\xml_db_parquet_sink.cpp">
+      <Filter>Source Files\reporting</Filter>
+    </ClCompile>
     <ClCompile Include="..\..\functions\source\aproduction_function.cpp">
       <Filter>Source Files\functions</Filter>
     </ClCompile>
@@ -1388,6 +1391,9 @@
       <Filter>Header Files\reporting</Filter>
     </ClInclude>
     <ClInclude Include="..\..\reporting\include\xml_db_outputter.h">
+      <Filter>Header Files\reporting</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\reporting\include\xml_db_parquet_sink.h">
       <Filter>Header Files\reporting</Filter>
     </ClInclude>
     <ClInclude Include="..\..\functions\include\aproduction_function.h">

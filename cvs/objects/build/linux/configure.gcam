@@ -34,6 +34,18 @@ endif
 ## out as an XML file (having both disabled will send the output to nowhere)
 HAVE_JAVA = 1
 
+## sets if GCAM can write its output straight to a Parquet store (parquetdb-location),
+## which needs the static Arrow C++ and Parquet libraries.  It is on when ARROW_HOME
+## names an Arrow install folder (with include/ and lib64/ or lib/), and off otherwise.
+## Set HAVE_PARQUETDB=0 to build without it even when ARROW_HOME is set.
+ifndef HAVE_PARQUETDB
+  ifneq ($(strip $(ARROW_HOME)),)
+    HAVE_PARQUETDB = 1
+  else
+    HAVE_PARQUETDB = 0
+  endif
+endif
+
 ## set this to a nonzero value to enable parallel execution (TBB required)
 ifndef USE_GCAM_PARALLEL
   USE_GCAM_PARALLEL = 1
@@ -141,6 +153,24 @@ JARSLIB =
 CXXBASEOPTS += -D__HAVE_JAVA__=0
 endif
 
+# Set up the Arrow C++ and Parquet libraries if the Parquet output is on
+ifneq ($(HAVE_PARQUETDB),0)
+ifeq ($(strip $(ARROW_HOME)),)
+  $(error HAVE_PARQUETDB is on but ARROW_HOME is not set; set it to the Arrow install folder)
+endif
+ARROW_LIBDIR := $(patsubst %/,%,$(dir $(firstword $(wildcard $(ARROW_HOME)/lib64/libarrow.a $(ARROW_HOME)/lib/libarrow.a))))
+ifeq ($(strip $(ARROW_LIBDIR)),)
+  $(error Unable to find libarrow.a in $(ARROW_HOME)/lib64 or $(ARROW_HOME)/lib)
+endif
+ARROWINC  = -I$(ARROW_HOME)/include
+ARROWLINK = $(ARROW_LIBDIR)/libparquet.a $(ARROW_LIBDIR)/libarrow.a \
+            $(wildcard $(ARROW_LIBDIR)/libarrow_bundled_dependencies.a) -ldl
+CXXBASEOPTS += -D__HAVE_PARQUETDB__=1 -DARROW_STATIC -DPARQUET_STATIC
+else
+ARROWINC  =
+ARROWLINK =
+endif
+
 ### locations of library include files
 # BOOST_INCLUDE should be set in the user environment on Evergreen by running 'tap boost'.
 BOOSTINC	      = $(BOOST_INCLUDE)
@@ -167,8 +197,8 @@ LDFLAGS         = $(CXXFLAGS) $(JAVA_RPATH) $(TBB_RPATH) $(MKL_LDFLAGS)
 AR              = ar ru
 #MAKE            = make -i -r
 RANLIB          = ranlib
-LIB             = ${ENVLIBS} $(LIBDIR) $(JAVALINK) $(HECTOR_LIB) $(TBB_LIB_IMPORT) -lm
-INCLUDE         = -I$(BOOSTINC) $(JAVAINC) $(TBB_INC) $(HECTOR_INCLUDE) -I$(EIGEN_INCLUDE) \
+LIB             = ${ENVLIBS} $(LIBDIR) $(JAVALINK) $(HECTOR_LIB) $(ARROWLINK) $(TBB_LIB_IMPORT) -lm
+INCLUDE         = -I$(BOOSTINC) $(JAVAINC) $(TBB_INC) $(HECTOR_INCLUDE) -I$(EIGEN_INCLUDE) $(ARROWINC) \
 		 -I${PATHOFFSET} \
 		 -I${HOME}/include
 
