@@ -3,10 +3,11 @@
 # objects.vcxproj looks for them (libs\arrow\include; parquet_static.lib, arrow_static.lib and
 # arrow_bundled_dependencies.lib in libs\arrow\lib). Then build objects.sln as usual.
 #
-# Windows counterpart of ..\linux\build_arrow.sh, with the same Arrow version and options, except
-# that jemalloc is off (Arrow does not support it on Windows). Release, x64, dynamic C runtime
-# (/MD), as objects.vcxproj builds. Needs Visual Studio 2022 with the C++ workload (its cmake is
-# used when cmake is not on PATH) and about 3 GB of disk. Run it from any folder:
+# Windows counterpart of ..\linux\build_arrow.sh (same Arrow version). Minimal build: Parquet with
+# ZSTD only, static libraries, Release, x64, dynamic C runtime (/MD) as objects.vcxproj builds.
+# Boost comes from GCAM's own libs\boost-lib (stage folder, as objects.vcxproj uses); Arrow
+# downloads its other bundled dependencies itself. Needs Visual Studio 2022 or later with the C++
+# workload (its cmake is used when cmake is not on PATH). Run it from any folder:
 #   powershell -ExecutionPolicy Bypass -File build_arrow.ps1 [-Jobs 4]
 # Optional: -Prefix <install folder>, -Src <download and build folder> (default libs\arrow-build).
 param(
@@ -46,13 +47,16 @@ if (-not (Test-Path $SrcDir)) { tar -xzf $Tarball -C $Src; if ($LASTEXITCODE) { 
 $Build = Join-Path $Src "build"
 & $cmake -S (Join-Path $SrcDir "cpp") -B $Build -G "Visual Studio 17 2022" -A x64 `
     "-DCMAKE_INSTALL_PREFIX=$Prefix" `
-    -DARROW_BUILD_STATIC=ON -DARROW_BUILD_SHARED=OFF `
-    -DARROW_PARQUET=ON -DARROW_WITH_ZSTD=ON `
-    -DARROW_JEMALLOC=OFF -DARROW_MIMALLOC=OFF `
-    -DARROW_USE_STATIC_CRT=OFF `
-    -DARROW_DEPENDENCY_SOURCE=BUNDLED `
+    -DARROW_BUILD_STATIC=ON -DARROW_BUILD_SHARED=OFF -DARROW_USE_STATIC_CRT=OFF `
+    -DARROW_PARQUET=ON -DARROW_IPC=ON -DARROW_WITH_ZSTD=ON `
+    -DARROW_WITH_SNAPPY=OFF -DARROW_WITH_LZ4=OFF -DARROW_WITH_ZLIB=OFF -DARROW_WITH_BROTLI=OFF -DARROW_WITH_BZ2=OFF `
+    -DARROW_COMPUTE=OFF -DARROW_CSV=OFF -DARROW_JSON=OFF -DARROW_DATASET=OFF -DARROW_FILESYSTEM=OFF `
+    -DARROW_JEMALLOC=OFF -DARROW_MIMALLOC=OFF -DARROW_WITH_UTF8PROC=OFF -DARROW_WITH_RE2=OFF `
     -DARROW_BUILD_TESTS=OFF -DARROW_BUILD_BENCHMARKS=OFF -DARROW_BUILD_EXAMPLES=OFF `
-    -DPARQUET_REQUIRE_ENCRYPTION=OFF
+    -DARROW_BUILD_UTILITIES=OFF -DARROW_BUILD_INTEGRATION=OFF -DARROW_TESTING=OFF `
+    -DPARQUET_BUILD_EXECUTABLES=OFF -DPARQUET_BUILD_EXAMPLES=OFF -DPARQUET_REQUIRE_ENCRYPTION=OFF `
+    -DARROW_DEPENDENCY_SOURCE=BUNDLED -DBoost_SOURCE=SYSTEM `
+    "-DBoost_ROOT=$Root\libs\boost-lib\stage"
 if ($LASTEXITCODE) { throw "cmake configure failed" }
 & $cmake --build $Build --config Release -j $Jobs
 if ($LASTEXITCODE) { throw "cmake build failed" }
