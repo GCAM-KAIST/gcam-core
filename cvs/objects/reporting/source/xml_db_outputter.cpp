@@ -115,8 +115,17 @@
 #include <boost/iostreams/device/file.hpp>
 #endif
 
+#if( __HAVE_PARQUETDB__ )
+#include <boost/iostreams/tee.hpp>
+#include <boost/iostreams/device/null.hpp>
+#endif
+
 #if( !__HAVE_JAVA__ )
 #include <boost/iostreams/device/null.hpp>
+#endif
+
+#if( __HAVE_JAVA__ && defined( _MSC_VER ) )
+#include <excpt.h>
 #endif
 
 #include <ctime>
@@ -187,14 +196,44 @@ mSubsectorDepth( 0 )
     mBuffer.push( teeDebugFilter );
 #endif
 
+    // Whether mBuffer already ends in a device.
+    bool hasSink = false;
+#if( __HAVE_PARQUETDB__ )
+    // Write the results directly to a Parquet store if requested. When BaseX is
+    // written too, the Parquet sink receives a copy of the stream (tee);
+    // otherwise it is the only sink and Java is not started.
+    const Configuration* conf = Configuration::getInstance();
+    if( conf->shouldWriteFile( "parquetdb-location", false ) ) {
+        string storeLocation = conf->getFile( "parquetdb-location", "database_parquetdb" );
+        if( conf->shouldAppendScnToFile( "parquetdb-location" ) ) {
+            storeLocation.append( scenario->getName() );
+        }
+        ILogger& mainLog = ILogger::getLogger( "main_log" );
+        mainLog.setLevel( ILogger::NOTICE );
+        mParquetSink.reset( new XMLDBParquetSink( storeLocation, createContainerName( scenario->getName() ), mainLog ) );
 #if( __HAVE_JAVA__ )
-    // Set Java as the sink of data for mBuffer.
-    int bufferSize = Configuration::getInstance()->getInt("xmldb-buffer-size", 1);
-    SendToJavaIOSink sendToJavaSink( mJNIContainer.get(), bufferSize );
-    mBuffer.push( sendToJavaSink );
-#else
-    mBuffer.push( null_sink() );
+        if( mJNIContainer.get() ) {
+            mBuffer.push( tee_filter<XMLDBParquetSink>( *mParquetSink ) );
+        }
+        else
 #endif
+        {
+            mBuffer.push( *mParquetSink );
+            hasSink = true;
+        }
+    }
+#endif
+
+    if( !hasSink ) {
+#if( __HAVE_JAVA__ )
+        // Set Java as the sink of data for mBuffer.
+        int bufferSize = Configuration::getInstance()->getInt("xmldb-buffer-size", 1);
+        SendToJavaIOSink sendToJavaSink( mJNIContainer.get(), bufferSize );
+        mBuffer.push( sendToJavaSink );
+#else
+        mBuffer.push( null_sink() );
+#endif
+    }
 }
 
 /*!
@@ -238,6 +277,15 @@ void XMLDBOutputter::finish() const {
     // Close mBuffer so that no more data can be written.
     close( mBuffer, ios_base::out );
 
+#if( __HAVE_PARQUETDB__ )
+    // Read the rest of the XML into the Parquet store's temporary files.
+    if( mParquetSink.get() && !mParquetSink->finish() ) {
+        ILogger& mainLog = ILogger::getLogger( "main_log" );
+        mainLog.setLevel( ILogger::SEVERE );
+        mainLog << "Failed to write the Parquet store; see the messages above." << endl;
+    }
+#endif
+
 #if( __HAVE_JAVA__ )
     if( !mJNIContainer.get() ) {
         // Failed to start Java, just return as an appropriate error message would
@@ -267,6 +315,17 @@ void XMLDBOutputter::finish() const {
  *          It may potentially run queries if configured then close the database.
  */
 void XMLDBOutputter::finalizeAndClose() {
+#if( __HAVE_PARQUETDB__ )
+    // Write the Parquet files and publish the scenario in the store.
+    if( mParquetSink.get() ) {
+        ILogger& mainLog = ILogger::getLogger( "main_log" );
+        mainLog.setLevel( ILogger::NOTICE );
+        if( !mParquetSink->finalizeAndClose() ) {
+            mainLog.setLevel( ILogger::SEVERE );
+            mainLog << "Failed to write the Parquet store; see the messages above." << endl;
+        }
+    }
+#endif
 #if( __HAVE_JAVA__ )
     // Call finalizeAndClose on the XMLDBDriver if it was successfully opened in the first place.
     if( mJNIContainer.get() ) {
@@ -289,6 +348,28 @@ void XMLDBOutputter::finalizeAndClose() {
 }
 
 #if( __HAVE_JAVA__ )
+/*!
+ * \brief Start the Java VM.
+ * \details The Windows build delay-loads jvm.dll, so that runs which do not write the
+ *          XML database start without Java. If jvm.dll cannot be loaded, the first
+ *          call raises a structured exception, which is caught here.
+ * \return The JNI status code, or JNI_ERR if jvm.dll could not be loaded.
+ */
+static jint startJavaVM( JavaVM** aJavaVM, void** aJavaEnv, JavaVMInitArgs* aArgs ) {
+#if defined( _MSC_VER )
+    // 0xC06D007E and 0xC06D007F: the delay-load helper could not find the DLL or a function in it.
+    __try {
+        return JNI_CreateJavaVM( aJavaVM, aJavaEnv, aArgs );
+    }
+    __except( ( GetExceptionCode() == 0xC06D007E || GetExceptionCode() == 0xC06D007F ) ?
+              EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH ) {
+        return JNI_ERR;
+    }
+#else
+    return JNI_CreateJavaVM( aJavaVM, aJavaEnv, aArgs );
+#endif
+}
+
 /*!
  * \brief Create an initialized Java environment.
  * \param aTestingOnly A flag if set indicates we don't want to actually start the
@@ -327,7 +408,7 @@ unique_ptr<XMLDBOutputter::JNIContainer> XMLDBOutputter::createContainer( const 
     vmArgs.options = options;
     vmArgs.ignoreUnrecognized = false;
     if( !jniContainer->mJavaVM ) {
-        JNI_CreateJavaVM( &jniContainer->mJavaVM, (void**)&jniContainer->mJavaEnv, &vmArgs );
+        startJavaVM( &jniContainer->mJavaVM, (void**)&jniContainer->mJavaEnv, &vmArgs );
     }
     else {
         jniContainer->mJavaVM->AttachCurrentThread( (void**)&jniContainer->mJavaEnv, &vmArgs );
@@ -338,7 +419,7 @@ unique_ptr<XMLDBOutputter::JNIContainer> XMLDBOutputter::createContainer( const 
     if( !jniContainer->mJavaVM || !jniContainer->mJavaEnv ) {
         ILogger& mainLog = ILogger::getLogger( "main_log" );
         mainLog.setLevel( ILogger::SEVERE );
-        mainLog << "Failed to start Java." << endl;
+        mainLog << "Failed to start Java. Writing the XML database (xmldb-location) needs Java: jvm.dll must be on the PATH." << endl;
         jniContainer.reset( 0 );
         return jniContainer;
     }
@@ -443,10 +524,34 @@ bool XMLDBOutputter::appendData( const string& aData, const string& aLocation ) 
         return false;
     }
 
+    // Whether the data reached the Parquet store, when one is written.
+    bool parquetAppended = true;
+#if( __HAVE_PARQUETDB__ )
+    if( mParquetSink.get() ) {
+        ILogger& mainLog = ILogger::getLogger( "main_log" );
+        if( aLocation != "/scenario/world/region[last()]" ) {
+            mainLog.setLevel( ILogger::WARNING );
+            mainLog << "The Parquet store can only append data after /scenario/world/region[last()]; "
+                    << "data for " << aLocation << " was not added to it." << endl;
+            parquetAppended = false;
+        }
+        else {
+            mainLog.setLevel( ILogger::NOTICE );
+            parquetAppended = mParquetSink->appendData( aData );
+        }
+    }
+#endif
+
 #if( __HAVE_JAVA__ )
     // Check if creating the container failed.
     if( !mJNIContainer.get() ){
-        // An error message will have been printed by create container.
+        // An error message will have been printed by create container, unless
+        // only the Parquet store is written.
+#if( __HAVE_PARQUETDB__ )
+        if( mParquetSink.get() ) {
+            return parquetAppended;
+        }
+#endif
         return false;
     }
 
@@ -468,24 +573,30 @@ bool XMLDBOutputter::appendData( const string& aData, const string& aLocation ) 
     jstring jLocation = mJNIContainer->mJavaEnv->NewStringUTF( aLocation.c_str() );
 
     // Call the appendData method
-    return mJNIContainer->mJavaEnv->CallBooleanMethod( mJNIContainer->mWriteDBInstance, appendDataMID, jData, jLocation );
+    const bool baseXAppended = mJNIContainer->mJavaEnv->CallBooleanMethod( mJNIContainer->mWriteDBInstance, appendDataMID, jData, jLocation );
+    return baseXAppended && parquetAppended;
 #else
+#if( __HAVE_PARQUETDB__ )
+    if( mParquetSink.get() ) {
+        return parquetAppended;
+    }
+#endif
     return false;
 #endif
 }
 
 void XMLDBOutputter::startVisitScenario( const Scenario* aScenario, const int aPeriod ){
     // write heading for XML input file
-    mBuffer << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" << endl;
+    mBuffer << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" << '\n';
     mBuffer << "<" << aScenario->getXMLNameStatic() << " name=\""
             << aScenario->getName() << "\" date=\""
-            << util::XMLCreateDate( gGlobalTime ) << "\">" << endl;
+            << util::XMLCreateDate( gGlobalTime ) << "\">" << '\n';
     mTabs->increaseIndent();
 
     // Write model version information
     mTabs->writeTabs( mBuffer );
     mBuffer << "<model-version>ver_" << __ObjECTS_VER__ << "_r" << __REVISION_NUMBER__
-        << "</model-version>" << endl;
+        << "</model-version>" << '\n';
     
     // put the model years in the output as well which may be useful metadata
     XMLWriteOpeningTag("modeltime", mBuffer, mTabs.get());
@@ -1646,7 +1757,7 @@ void XMLDBOutputter::startVisitAgeCohort( const AgeCohort* aAgeCohort, const int
     Tabs* tabs = mTabs.get();
     tabs->writeTabs( mBuffer );
     mBuffer << "<" << AgeCohort::getXMLNameStatic() << " ageGroup=\"" << aAgeCohort->getAgeGroup()
-        << "\">" << endl;
+        << "\">" << '\n';
     tabs->increaseIndent();
 }
 
@@ -1688,7 +1799,7 @@ void XMLDBOutputter::startVisitLandLeaf( const LandLeaf* aLandLeaf,
     for( MapIterator entry = decomposedNames.begin(); entry != decomposedNames.end(); ++entry ){
         mBuffer << " " << entry->first <<"=\"" << entry->second << "\"";
     }
-    mBuffer << ">" << std::endl;
+    mBuffer << ">" << '\n';
     mTabs->increaseIndent();
 
     // Loop over the periods to output LandLeaf information.
@@ -1734,10 +1845,29 @@ void XMLDBOutputter::startVisitCarbonCalc( const ICarbonCalc* aCarbonCalc, const
     // Printing yearly values would be too much data.
     const Modeltime* modeltime = scenario->getModeltime();
     const int startingYear = max( Configuration::getInstance()->getInt( "carbon-output-start-year", 1990 ), CarbonModelUtils::getStartYear() );
-    
-    for( int aYear = startingYear; 
-             aYear <= modeltime->getper_to_yr( modeltime->getmaxper() - 1 ) || aYear == modeltime->getper_to_yr( modeltime->getmaxper() - 1 ); 
+
+    // When only the Parquet store is written, do not format what GCAM's default
+    // output filter would remove (XMLDBParquetSink applies that filter, as the
+    // BaseX writer does): land-use-change-emission outside model years, the
+    // above/below and gross-positive LUC series, and the annual carbon stock.
+    // This is most of the XML of a run; the stored rows are the same.
+    bool writeFilteredOut = true;
+#if( __HAVE_PARQUETDB__ )
+    writeFilteredOut = !mParquetSink.get();
+#if( __HAVE_JAVA__ )
+    writeFilteredOut = writeFilteredOut || mJNIContainer.get();
+#endif
+#endif
+
+    for( int aYear = startingYear;
+             aYear <= modeltime->getper_to_yr( modeltime->getmaxper() - 1 ) || aYear == modeltime->getper_to_yr( modeltime->getmaxper() - 1 );
              aYear++ ){
+        if( !writeFilteredOut ) {
+            if( modeltime->isModelYear( aYear ) ) {
+                writeItemUsingYear( "land-use-change-emission", "MtC/yr", aCarbonCalc->getNetLandUseChangeEmission( aYear ), aYear );
+            }
+            continue;
+        }
         writeItemUsingYear( "land-use-change-emission", "MtC/yr", aCarbonCalc->getNetLandUseChangeEmission( aYear ), aYear );
         writeItemUsingYear( "above-land-use-change-emission", "MtC/yr", aCarbonCalc->getNetLandUseChangeEmissionAbove( aYear ), aYear );
         writeItemUsingYear( "below-land-use-change-emission", "MtC/yr", aCarbonCalc->getNetLandUseChangeEmissionBelow( aYear ), aYear );
@@ -1754,7 +1884,7 @@ void XMLDBOutputter::startVisitCarbonCalc( const ICarbonCalc* aCarbonCalc, const
         
     }
     for( int aYear = modeltime->getStartYear();
-             aYear <= modeltime->getper_to_yr( modeltime->getmaxper() - 1 ) || aYear == modeltime->getper_to_yr( modeltime->getmaxper() - 1 );
+             writeFilteredOut && ( aYear <= modeltime->getper_to_yr( modeltime->getmaxper() - 1 ) || aYear == modeltime->getper_to_yr( modeltime->getmaxper() - 1 ) );
              aYear++ ){
         writeItemUsingYear( "above-ground-carbon-stock", "MtC", aCarbonCalc->getAboveGroundCarbonStock( aYear ), aYear );
 

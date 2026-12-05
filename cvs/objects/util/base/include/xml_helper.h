@@ -156,7 +156,7 @@ void XMLWriteElement( const T value, const std::string elementName, std::ostream
 
    out << value;
 
-   out << "</" << elementName << ">" << std::endl;
+   out << "</" << elementName << ">" << '\n';
 }
 //! Function to write the argument element to xml with a integer attribute in proper format.
 /*!
@@ -179,7 +179,7 @@ void XMLWriteElementWithAttributes( const T value, const std::string elementName
     for( MapIterator entry = aAttrs.begin(); entry != aAttrs.end(); ++entry ){
         out << " " << entry->first <<"=\"" << entry->second << "\"";
     }
-    out << ">" << value << "</" << elementName << ">" << std::endl;
+    out << ">" << value << "</" << elementName << ">" << '\n';
 }
 //! Function to write the argument element to xml with a integer attribute in proper format.
 /*!
@@ -202,7 +202,7 @@ void XMLWriteElementWithAttributes( const T value, const std::string elementName
     for( MapIterator entry = aAttrs.begin(); entry != aAttrs.end(); ++entry ){
         out << " " << entry->first <<"=\"" << entry->second << "\"";
     }
-    out << ">" << value << "</" << elementName << ">" << std::endl;
+    out << ">" << value << "</" << elementName << ">" << '\n';
 }
 
 /*! \brief Write an element XML tag.
@@ -227,7 +227,7 @@ inline void XMLWriteElementTag( const std::string& elementName, std::ostream& ou
 	   out << " " << tagType << "=\"" << typeName << "\"";
 		   
    }
-   out << ">" << std::endl;
+   out << ">" << '\n';
    tabs->increaseIndent();
 }
 
@@ -244,7 +244,7 @@ inline void XMLWriteCloseElementTag( std::string& elementName, std::ostream& out
     tabs->decreaseIndent();
     tabs->writeTabs( out );
     out << "</" << elementName;
-    out << ">" << std::endl;
+    out << ">" << '\n';
 }
 
 /*! \brief Write an opening XML tag.
@@ -274,7 +274,7 @@ inline void XMLWriteOpeningTag( const std::string& elementName, std::ostream& ou
     if( type != "" ){
         out << " type=\"" << type << "\"";
     }
-    out << ">" << std::endl;
+    out << ">" << '\n';
     tabs->increaseIndent();
 }
 
@@ -295,7 +295,7 @@ inline void XMLWriteOpeningTag( const std::string& aElementName, std::ostream& a
     for( auto iter = aAttrs.begin(); iter != aAttrs.end(); ++iter ) {
         aOut << " " << (*iter).first << "=\"" << (*iter).second << "\"";
     }
-    aOut << ">" << std::endl;
+    aOut << ">" << '\n';
     aTabs->increaseIndent();
 }
 
@@ -312,7 +312,7 @@ inline void XMLWriteClosingTag( const std::string& elementName, std::ostream& ou
     tabs->decreaseIndent();
     tabs->writeTabs( out );
     out << "</" << elementName;
-    out << ">" << std::endl;
+    out << ">" << '\n';
 }
 
 //! Function to write the argument element to xml in proper format if it is not equal to the default value for the element..

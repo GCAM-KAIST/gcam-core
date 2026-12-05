@@ -403,8 +403,12 @@ void TotalPolicyCostCalculator::printOutput() const {
     // Location to insert the information into the container.
     const string UPDATE_LOCATION = "/scenario/world/region[last()]";
     
-    // Append the data to the XML database.
-    if( Configuration::getInstance()->shouldWriteFile( "xmldb-location" ) ) {
+    // Append the data to the XML database (and to the Parquet store, if written).
+    bool writeOutput = Configuration::getInstance()->shouldWriteFile( "xmldb-location" );
+#if( __HAVE_PARQUETDB__ )
+    writeOutput = writeOutput || Configuration::getInstance()->shouldWriteFile( "parquetdb-location", false );
+#endif
+    if( writeOutput && mSingleScenario->getXMLDBOutputter() ) {
         mSingleScenario->getXMLDBOutputter()->appendData( xmlString, UPDATE_LOCATION );
     }
 }

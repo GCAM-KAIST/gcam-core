@@ -34,6 +34,11 @@ endif
 ## out as an XML file (having both disabled will send the output to nowhere)
 HAVE_JAVA = 1
 
+## sets if GCAM can also write its output straight to a Parquet store (parquetdb-location),
+## which needs the static Arrow C++ and Parquet libraries (see build_arrow.sh); when it is on,
+## set env variables ARROW_INCLUDE and ARROW_LIB to their include and lib folders
+HAVE_PARQUETDB = 0
+
 ## set this to a nonzero value to enable parallel execution (TBB required)
 ifndef USE_GCAM_PARALLEL
   USE_GCAM_PARALLEL = 1
@@ -141,6 +146,26 @@ JARSLIB =
 CXXBASEOPTS += -D__HAVE_JAVA__=0
 endif
 
+# Set up the Arrow C++ and Parquet paths via environment variables if we are using them
+ifneq ($(HAVE_PARQUETDB),0)
+ifeq ($(strip $(ARROW_INCLUDE)),)
+  $(error Unable to detect Arrow include path, please set env variable ARROW_INCLUDE)
+endif
+ifeq ($(strip $(ARROW_LIB)),)
+  $(error Unable to detect Arrow lib path, please set env variable ARROW_LIB)
+endif
+ifeq ($(wildcard $(ARROW_LIB)/libarrow.a),)
+  $(error Unable to find libarrow.a in $(ARROW_LIB), please set env variable ARROW_LIB)
+endif
+ARROWINC  = -I$(ARROW_INCLUDE)
+ARROWLINK = $(ARROW_LIB)/libparquet.a $(ARROW_LIB)/libarrow.a \
+            $(wildcard $(ARROW_LIB)/libarrow_bundled_dependencies.a) -ldl
+CXXBASEOPTS += -D__HAVE_PARQUETDB__=1 -DARROW_STATIC -DPARQUET_STATIC
+else
+ARROWINC  =
+ARROWLINK =
+endif
+
 ### locations of library include files
 # BOOST_INCLUDE should be set in the user environment on Evergreen by running 'tap boost'.
 BOOSTINC	      = $(BOOST_INCLUDE)
@@ -167,8 +192,8 @@ LDFLAGS         = $(CXXFLAGS) $(JAVA_RPATH) $(TBB_RPATH) $(MKL_LDFLAGS)
 AR              = ar ru
 #MAKE            = make -i -r
 RANLIB          = ranlib
-LIB             = ${ENVLIBS} $(LIBDIR) $(JAVALINK) $(HECTOR_LIB) $(TBB_LIB_IMPORT) -lm
-INCLUDE         = -I$(BOOSTINC) $(JAVAINC) $(TBB_INC) $(HECTOR_INCLUDE) -I$(EIGEN_INCLUDE) \
+LIB             = ${ENVLIBS} $(LIBDIR) $(JAVALINK) $(HECTOR_LIB) $(ARROWLINK) $(TBB_LIB_IMPORT) -lm
+INCLUDE         = -I$(BOOSTINC) $(JAVAINC) $(TBB_INC) $(HECTOR_INCLUDE) -I$(EIGEN_INCLUDE) $(ARROWINC) \
 		 -I${PATHOFFSET} \
 		 -I${HOME}/include
 
