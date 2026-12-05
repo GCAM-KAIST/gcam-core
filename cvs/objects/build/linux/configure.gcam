@@ -34,17 +34,10 @@ endif
 ## out as an XML file (having both disabled will send the output to nowhere)
 HAVE_JAVA = 1
 
-## sets if GCAM can write its output straight to a Parquet store (parquetdb-location),
-## which needs the static Arrow C++ and Parquet libraries.  It is on when ARROW_HOME
-## names an Arrow install folder (with include/ and lib64/ or lib/), and off otherwise.
-## Set HAVE_PARQUETDB=0 to build without it even when ARROW_HOME is set.
-ifndef HAVE_PARQUETDB
-  ifneq ($(strip $(ARROW_HOME)),)
-    HAVE_PARQUETDB = 1
-  else
-    HAVE_PARQUETDB = 0
-  endif
-endif
+## sets if GCAM can also write its output straight to a Parquet store (parquetdb-location),
+## which needs the static Arrow C++ and Parquet libraries (see build_arrow.sh); when it is on,
+## set env variables ARROW_INCLUDE and ARROW_LIB to their include and lib folders
+HAVE_PARQUETDB = 0
 
 ## set this to a nonzero value to enable parallel execution (TBB required)
 ifndef USE_GCAM_PARALLEL
@@ -153,18 +146,20 @@ JARSLIB =
 CXXBASEOPTS += -D__HAVE_JAVA__=0
 endif
 
-# Set up the Arrow C++ and Parquet libraries if the Parquet output is on
+# Set up the Arrow C++ and Parquet paths via environment variables if we are using them
 ifneq ($(HAVE_PARQUETDB),0)
-ifeq ($(strip $(ARROW_HOME)),)
-  $(error HAVE_PARQUETDB is on but ARROW_HOME is not set; set it to the Arrow install folder)
+ifeq ($(strip $(ARROW_INCLUDE)),)
+  $(error Unable to detect Arrow include path, please set env variable ARROW_INCLUDE)
 endif
-ARROW_LIBDIR := $(patsubst %/,%,$(dir $(firstword $(wildcard $(ARROW_HOME)/lib64/libarrow.a $(ARROW_HOME)/lib/libarrow.a))))
-ifeq ($(strip $(ARROW_LIBDIR)),)
-  $(error Unable to find libarrow.a in $(ARROW_HOME)/lib64 or $(ARROW_HOME)/lib)
+ifeq ($(strip $(ARROW_LIB)),)
+  $(error Unable to detect Arrow lib path, please set env variable ARROW_LIB)
 endif
-ARROWINC  = -I$(ARROW_HOME)/include
-ARROWLINK = $(ARROW_LIBDIR)/libparquet.a $(ARROW_LIBDIR)/libarrow.a \
-            $(wildcard $(ARROW_LIBDIR)/libarrow_bundled_dependencies.a) -ldl
+ifeq ($(wildcard $(ARROW_LIB)/libarrow.a),)
+  $(error Unable to find libarrow.a in $(ARROW_LIB), please set env variable ARROW_LIB)
+endif
+ARROWINC  = -I$(ARROW_INCLUDE)
+ARROWLINK = $(ARROW_LIB)/libparquet.a $(ARROW_LIB)/libarrow.a \
+            $(wildcard $(ARROW_LIB)/libarrow_bundled_dependencies.a) -ldl
 CXXBASEOPTS += -D__HAVE_PARQUETDB__=1 -DARROW_STATIC -DPARQUET_STATIC
 else
 ARROWINC  =
